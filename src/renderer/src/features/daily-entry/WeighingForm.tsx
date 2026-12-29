@@ -130,6 +130,28 @@ function setLastTraslado(companyId: string | null, traslado: string): void {
   }
 }
 
+// Candado de producto (por empresa, en este PC): mientras está puesto, cada pesaje
+// nuevo parte con ese producto ya elegido. No afecta a los pesajes ya registrados.
+function getLockedProducto(companyId: string | null): string | null {
+  if (!companyId) return null
+  try {
+    const producto = localStorage.getItem(`lockedProducto:${companyId}`)
+    return producto && PRODUCTOS.includes(producto) ? producto : null
+  } catch {
+    return null
+  }
+}
+
+function saveLockedProducto(companyId: string | null, producto: string | null): void {
+  if (!companyId) return
+  try {
+    if (producto) localStorage.setItem(`lockedProducto:${companyId}`, producto)
+    else localStorage.removeItem(`lockedProducto:${companyId}`)
+  } catch {
+    // localStorage no disponible: el candado solo vale para el pesaje abierto.
+  }
+}
+
 function emptyValues(): WeighingFormInput {
   return {
     hora_entrada: nowHHMM(),
@@ -172,6 +194,15 @@ export function WeighingForm({
 
   const { companyId } = useCompanyContext()
   const { refetch: refetchLastGuia } = useLastGuia(companyId)
+
+  const [lockedProducto, setLockedProducto] = useState<string | null>(null)
+  const isProductoLocked = !editing && lockedProducto !== null
+
+  function toggleProductoLock(): void {
+    const next = isProductoLocked ? null : getValues('producto') || null
+    setLockedProducto(next)
+    saveLockedProducto(companyId, next)
+  }
 
   const [autoWeighOn, setAutoWeighOn] = useState(false)
   const scale = useScaleReading()
@@ -231,7 +262,13 @@ export function WeighingForm({
         traslado: editing.traslado ?? ''
       })
     } else {
-      reset({ ...emptyValues(), traslado: getLastTraslado(companyId) })
+      const producto = getLockedProducto(companyId)
+      setLockedProducto(producto)
+      reset({
+        ...emptyValues(),
+        producto: producto ?? '',
+        traslado: getLastTraslado(companyId)
+      })
       // Trae de Supabase (no de una caché local) el último N° Guía guardado
       // por cualquier PC para esta empresa, y propone el correlativo siguiente — el campo
       // sigue siendo editable por si no corresponde.
@@ -461,12 +498,42 @@ export function WeighingForm({
             <Field label="N° Guía" error={errors.n_guia?.message}>
               <Input {...register('n_guia')} />
             </Field>
-            <Field label="Producto" error={errors.producto?.message}>
+            <Field
+              label="Producto"
+              error={errors.producto?.message}
+              headerExtra={
+                !editing ? (
+                  <Button
+                    type="button"
+                    variant={isProductoLocked ? 'default' : 'outline'}
+                    size="sm"
+                    disabled={!isProductoLocked && !watch('producto')}
+                    onClick={toggleProductoLock}
+                    title={
+                      isProductoLocked
+                        ? 'Desbloquear producto'
+                        : 'Usar este producto en todos los pesajes nuevos'
+                    }
+                  >
+                    {isProductoLocked ? (
+                      <Unlock className="h-3.5 w-3.5" />
+                    ) : (
+                      <Lock className="h-3.5 w-3.5" />
+                    )}
+                    {isProductoLocked ? 'Desbloquear' : 'Bloquear'}
+                  </Button>
+                ) : undefined
+              }
+            >
               <Controller
                 control={control}
                 name="producto"
                 render={({ field }) => (
-                  <Select value={field.value} onValueChange={field.onChange}>
+                  <Select
+                    value={field.value}
+                    onValueChange={field.onChange}
+                    disabled={isProductoLocked}
+                  >
                     <SelectTrigger>
                       <SelectValue placeholder="Seleccionar" />
                     </SelectTrigger>
